@@ -61,7 +61,7 @@
 
 ### 方式一：直接运行发布版 exe（推荐）
 
-1. 到 Releases 下载 `9号造物stl转换工具.zip`
+1. 到 [Releases](https://github.com/starxxy/9haozaowu-stl-converter/releases) 下载最新的 `9haozaowu-stl-converter_vX.Y_Windows.zip`
 2. 解压到任意**英文路径**目录
 3. 双击 `9号造物stl转换工具.exe`
 
