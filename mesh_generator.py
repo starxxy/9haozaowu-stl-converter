@@ -82,14 +82,59 @@ def _split_polygons(geom):
     return []
 
 
-def _border_polygons(footprint, gap_mm: float, width_mm: float):
-    '''在模型外圈外侧生成一圈环形线条：内边距 footprint gap_mm，线宽 width_mm。
+def _solid_footprint(footprint, bridge_mm: float):
+    '''把图案线条并集转成"贴合外轮廓的实心区域"：先桥接断线，再填掉所有封闭孔洞。
 
+    对齐 掐丝生成器.html 的 makeSolidBaseMask（closeMask + fillEnclosedAreas）：
+    底板/包边的基准必须是实心面，否则"跟随轮廓"只会把线条加粗一圈，
+    得到的仍是镂空线条而非实心承托板。
+    '''
+    if footprint is None or footprint.is_empty:
+        return footprint
+    geom = footprint
+    if bridge_mm > 0:
+        try:
+            closed = geom.buffer(bridge_mm, quad_segs=8).buffer(-bridge_mm, quad_segs=8)
+            if closed.is_valid and not closed.is_empty:
+                geom = closed
+        except Exception:
+            pass
+    # 丢弃所有内孔：只保留每个多边形的外环，再并集
+    parts = []
+    for g in _split_polygons(geom):
+        if g.exterior is not None and len(g.exterior.coords) >= 4:
+            try:
+                parts.append(Polygon(g.exterior))
+            except Exception:
+                continue
+    if not parts:
+        return geom
+    try:
+        solid = unary_union(parts)
+    except Exception:
+        return geom
+    if solid.is_empty:
+        return geom
+    return solid
+
+
+def _footprint_bridge_mm(footprint) -> float:
+    '''桥接半径：约模型外轮廓短边方向的 4.5%，最小 0.7mm（与 HTML 口径一致）。'''
+    minx, miny, maxx, maxy = footprint.bounds
+    return max(0.7, 0.045 * min(maxx - minx, maxy - miny))
+
+
+def _border_polygons(footprint, gap_mm: float, width_mm: float):
+    '''在模型最外圈外侧生成一圈环形线条：内边距 footprint gap_mm，线宽 width_mm。
+
+    基准是"实心外轮廓"（桥接+填孔后），因此只对每个图案岛的最外边界围边，
+    不会给内部的封闭孔洞或独立小岛各自围一圈。
     先在 2D 层面把所有环并集（相邻小岛的环会重叠，3D 直接并集会在相切处
     产生非流形），再返回合并后的多边形。
     '''
+    base = _solid_footprint(footprint, _footprint_bridge_mm(footprint))
     rings = []
-    for g in _split_polygons(footprint):
+    for g in _split_polygons(base):
         try:
             outer = g.buffer(gap_mm + width_mm / 2.0, quad_segs=16)
             if gap_mm <= 0.0:
@@ -141,9 +186,10 @@ def _plate_polygon(footprint, plate: PlateParams):
             w += 2.0 * margin
             h += 2.0 * margin
             return box(cx - w / 2.0, cy - h / 2.0, cx + w / 2.0, cy + h / 2.0)
-        # contour：跟随模型最外圈轮廓向外延伸
+        # contour：跟随模型最外圈轮廓向外延伸（基于实心外轮廓，与 HTML 版一致）
+        base = _solid_footprint(footprint, _footprint_bridge_mm(footprint))
         parts = []
-        for g in _split_polygons(footprint):
+        for g in _split_polygons(base):
             try:
                 b = g.buffer(margin, quad_segs=16)
             except Exception:
